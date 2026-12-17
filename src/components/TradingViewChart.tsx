@@ -1,6 +1,8 @@
 "use client";
 
 import { useEffect, useId, useState } from "react";
+import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
+import { cn } from "@/lib/utils";
 
 type Interval = "5" | "15" | "60";
 
@@ -88,34 +90,45 @@ export function TradingViewChart() {
   }, [containerId, interval]);
 
   return (
-    <section className="chart-section">
-      <div className="chart-head">
-        <h2>Biểu đồ OANDA:XAUUSD</h2>
-        <div className="segs" role="group" aria-label="Khung thời gian biểu đồ">
+    <Card>
+      <CardHeader className="items-center">
+        <CardTitle>Biểu đồ OANDA:XAUUSD</CardTitle>
+        <div className="inline-flex rounded-lg bg-muted p-0.5" role="group" aria-label="Khung thời gian biểu đồ">
           {INTERVALS.map((item) => (
-            <button key={item.id} type="button" className="seg" aria-pressed={interval === item.id} onClick={() => setInterval(item.id)}>
+            <button
+              key={item.id}
+              type="button"
+              aria-pressed={interval === item.id}
+              onClick={() => setInterval(item.id)}
+              className={cn(
+                "h-8 min-w-12 rounded-md px-2.5 text-xs font-semibold transition-colors focus-visible:ring-3 focus-visible:ring-ring/50 focus-visible:outline-none",
+                interval === item.id ? "bg-background text-foreground shadow-sm ring-1 ring-foreground/10" : "text-muted-foreground hover:text-foreground",
+              )}
+            >
               {item.label}
             </button>
           ))}
         </div>
-      </div>
-      <div className="tv-wrap">
-        {failed ? (
-          <div className="tv-canvas" style={{ display: "grid", placeItems: "center", padding: 16, textAlign: "center", color: "var(--muted)" }}>
-            Không tải được biểu đồ TradingView.
-          </div>
-        ) : (
-          <div id={containerId} className="tv-canvas" />
-        )}
-      </div>
-      <p className="tv-copy">
-        <a href="https://www.tradingview.com/chart/?symbol=OANDA%3AXAUUSD" target="_blank" rel="noopener noreferrer">
-          OANDA:XAUUSD trên TradingView
-        </a>
-      </p>
-      <p className="chart-note">
-        EMA 21, EMA 34, EMA 89 và MACD 12, 26, 9. Giờ ICT. Mặc định M5, bấm M15 hoặc H1 để đổi khung. Biểu đồ là giá OANDA; điểm phía trên dùng nguồn đã ghi ở đầu trang.
-      </p>
-    </section>
+      </CardHeader>
+      <CardContent>
+        <div className="overflow-hidden rounded-lg bg-[#0b0f14] ring-1 ring-foreground/10">
+          {failed ? (
+            <div className="grid h-[460px] place-items-center px-4 text-center text-sm text-muted-foreground lg:h-[520px]">
+              Không tải được biểu đồ TradingView.
+            </div>
+          ) : (
+            <div id={containerId} className="grid h-[460px] w-full place-items-center text-sm text-muted-foreground lg:h-[520px]" />
+          )}
+        </div>
+        <p className="mt-2 text-xs text-muted-foreground">
+          <a className="underline underline-offset-3 hover:text-foreground" href="https://www.tradingview.com/chart/?symbol=OANDA%3AXAUUSD" target="_blank" rel="noopener noreferrer">
+            OANDA:XAUUSD trên TradingView
+          </a>
+        </p>
+        <p className="mt-1 text-xs leading-relaxed text-muted-foreground">
+          EMA 21, EMA 34, EMA 89 và MACD 12, 26, 9. Giờ ICT. Mặc định M5, bấm M15 hoặc H1 để đổi khung. Biểu đồ là giá OANDA; điểm phía trên dùng nguồn đã ghi ở đầu trang.
+        </p>
+      </CardContent>
+    </Card>
   );
 }

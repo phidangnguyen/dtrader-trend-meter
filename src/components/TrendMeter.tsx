@@ -1,8 +1,15 @@
 "use client";
 
-import { useState } from "react";
+import { useId } from "react";
 import type { DashboardView, FrameView, HistoryPoint } from "@/engine/reading";
-import { COLORS, colorOf, formatAbsPoints, formatPoints, formatWeight, sign, verdictOf } from "@/engine/format";
+import { colorOf, formatAbsPoints, formatPoints, formatWeight, sign, verdictOf } from "@/engine/format";
+import { normalizeToGauge, zoneOf } from "@/components/gauge";
+import { NeedleGauge } from "@/components/NeedleGauge";
+import { Accordion, AccordionContent, AccordionItem, AccordionTrigger } from "@/components/ui/accordion";
+import { Badge } from "@/components/ui/badge";
+import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
+import { Separator } from "@/components/ui/separator";
+import { cn } from "@/lib/utils";
 
 function money(n: number): string {
   return n.toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 2 });
@@ -12,83 +19,58 @@ function clamp(n: number, lo: number, hi: number): number {
   return Math.max(lo, Math.min(hi, n));
 }
 
-const ZONES: { from: number; to: number; color: string; label: string }[] = [
-  { from: -100, to: -60, color: COLORS.redStrong, label: "Strong Bearish" },
-  { from: -60, to: -30, color: COLORS.red, label: "Bearish" },
-  { from: -30, to: 30, color: COLORS.gray, label: "Sideway" },
-  { from: 30, to: 60, color: COLORS.green, label: "Bullish" },
-  { from: 60, to: 100, color: COLORS.greenStrong, label: "Strong Bullish" },
-];
+function toneClass(n: number): string {
+  if (n > 0) return "text-emerald-400";
+  if (n < 0) return "text-rose-400";
+  return "text-muted-foreground";
+}
 
-function Gauge({ pct, color }: { pct: number; color: string }) {
-  const pos = (value: number) => ((clamp(value, -100, 100) + 100) / 200) * 100;
-  const ticks = [-100, -60, -30, 0, 30, 60, 100];
+function zoneTone(key: string): string {
+  if (key === "strongBull" || key === "bull") return "text-emerald-400";
+  if (key === "strongBear" || key === "bear") return "text-rose-400";
+  return "text-foreground";
+}
+
+function ScorePill({ score }: { score: number }) {
+  const variant = score > 0 ? "positive" : score < 0 ? "negative" : "neutral";
   return (
-    <div className="gauge" role="img" aria-label={`Đồng hồ xu hướng ${sign(pct)}%`}>
-      <div className="gauge-ticks num">
-        {ticks.map((tick) => (
-          <span
-            key={tick}
-            style={{
-              left: `${pos(tick)}%`,
-              transform: tick === -100 ? "translateX(0)" : tick === 100 ? "translateX(-100%)" : "translateX(-50%)",
-            }}
-          >
-            {sign(tick)}
-          </span>
-        ))}
-      </div>
-      <div className="gauge-track">
-        <div className="gauge-bar">
-          {ZONES.map((zone) => (
-            <div key={zone.label} className="gauge-zone" style={{ flex: zone.to - zone.from, background: zone.color }} />
-          ))}
-        </div>
-        <div className="gauge-needle" style={{ left: `${pos(pct)}%` }}>
-          <div className="needle-head" />
-          <div className="needle-body" style={{ boxShadow: `0 0 0 1px ${color}` }} />
-        </div>
-      </div>
-      <div className="gauge-labels">
-        {ZONES.map((zone) => (
-          <span key={zone.label} style={{ flex: zone.to - zone.from }}>
-            {zone.label}
-          </span>
-        ))}
-      </div>
-    </div>
+    <Badge variant={variant} className="min-w-12 tabular-nums">
+      {formatPoints(score)}
+    </Badge>
   );
 }
 
-function Sparkline({ points, narrow }: { points: HistoryPoint[]; narrow: boolean }) {
-  if (points.length === 0) return null;
-  const W = narrow ? 520 : 1000;
-  const H = narrow ? 230 : 200;
-  const padL = narrow ? 52 : 44;
-  const padR = narrow ? 28 : 18;
-  const padT = 22;
-  const padB = narrow ? 42 : 34;
+function HistoryChart({ points, narrow }: { points: HistoryPoint[]; narrow: boolean }) {
+  const reactId = useId().replace(/:/g, "");
+  if (points.length === 0) {
+    return <p className="py-8 text-center text-sm text-muted-foreground">Chưa đủ lịch sử để vẽ.</p>;
+  }
+  const W = narrow ? 480 : 960;
+  const H = narrow ? 210 : 220;
+  const padL = narrow ? 46 : 44;
+  const padR = narrow ? 28 : 20;
+  const padT = 24;
+  const padB = narrow ? 36 : 32;
   const n = points.length;
   const x = (i: number) => padL + (n === 1 ? (W - padL - padR) / 2 : (i / (n - 1)) * (W - padL - padR));
   const y = (p: number) => padT + ((100 - clamp(p, -100, 100)) / 200) * (H - padT - padB);
-  const d = points.map((point, i) => `${i === 0 ? "M" : "L"}${x(i).toFixed(1)} ${y(point.percent).toFixed(1)}`).join(" ");
+  const line = points.map((point, i) => `${i === 0 ? "M" : "L"}${x(i).toFixed(1)} ${y(point.percent).toFixed(1)}`).join(" ");
+  const baseline = H - padB;
+  const area = `${line} L ${x(n - 1).toFixed(1)} ${baseline} L ${x(0).toFixed(1)} ${baseline} Z`;
   const last = points[n - 1];
-  const lastColor = verdictOf(last.percent).color;
+  const lastColor = colorOf(last.percent);
   const labelEvery = Math.max(1, Math.ceil(n / (narrow ? 4 : 8)));
-  const labelGap = narrow ? 120 : 80;
-  const bands = [
-    { from: 60, to: 100, color: COLORS.greenStrong },
-    { from: 30, to: 60, color: COLORS.green },
-    { from: -30, to: 30, color: COLORS.gray },
-    { from: -60, to: -30, color: COLORS.red },
-    { from: -100, to: -60, color: COLORS.redStrong },
-  ];
-  const axisFont = narrow ? 18 : 14;
+  const labelGap = narrow ? 72 : 70;
+  const axisFont = narrow ? 16 : 13;
+  const gradId = `hist-${reactId}`;
   return (
-    <svg viewBox={`0 0 ${W} ${H}`} style={{ width: "100%", height: "auto", display: "block" }} role="img" aria-label="Lịch sử phần trăm xu hướng">
-      {bands.map((band) => (
-        <rect key={band.from} x={padL} y={y(band.to)} width={W - padL - padR} height={y(band.from) - y(band.to)} fill={band.color} opacity={0.07} />
-      ))}
+    <svg viewBox={`0 0 ${W} ${H}`} className="block h-auto w-full font-sans" role="img" aria-label="Lịch sử phần trăm xu hướng">
+      <defs>
+        <linearGradient id={gradId} x1="0" y1="0" x2="0" y2="1">
+          <stop offset="0%" stopColor="#e4e4e7" stopOpacity="0.42" />
+          <stop offset="100%" stopColor="#e4e4e7" stopOpacity="0" />
+        </linearGradient>
+      </defs>
       {[60, 30, 0, -30, -60].map((tick) => (
         <g key={tick}>
           <line
@@ -96,30 +78,35 @@ function Sparkline({ points, narrow }: { points: HistoryPoint[]; narrow: boolean
             x2={W - padR}
             y1={y(tick)}
             y2={y(tick)}
-            stroke={tick === 0 ? COLORS.faint : COLORS.border}
-            strokeWidth={tick === 0 ? 1.5 : 1}
-            strokeDasharray={tick === 0 ? undefined : "4 6"}
+            stroke={tick === 0 ? "rgba(255,255,255,0.18)" : "rgba(255,255,255,0.08)"}
+            strokeWidth={1}
           />
-          <text x={padL - 8} y={y(tick) + 5} textAnchor="end" fontSize={axisFont} fill={COLORS.faint}>
+          <text x={padL - 8} y={y(tick) + 4} textAnchor="end" fontSize={axisFont} fill="#a1a1aa">
             {sign(tick)}
           </text>
         </g>
       ))}
-      <path d={d} fill="none" stroke={COLORS.text} strokeWidth={2.5} strokeLinejoin="round" strokeLinecap="round" opacity={0.85} />
-      {points.map((point, i) => (
-        <circle key={i} cx={x(i)} cy={y(point.percent)} r={i === n - 1 ? 7 : 4} fill={verdictOf(point.percent).color} stroke={COLORS.panel} strokeWidth={2} />
-      ))}
+      <path d={area} fill={`url(#${gradId})`} />
+      <path d={line} fill="none" stroke="#e4e4e7" strokeWidth={2.25} strokeLinejoin="round" strokeLinecap="round" />
+      <circle cx={x(n - 1)} cy={y(last.percent)} r={narrow ? 5.5 : 4.5} fill={lastColor} stroke="#1c1c1c" strokeWidth={2} />
       {points.map((point, i) => {
-        const last = i === n - 1;
+        const end = i === n - 1;
         const farEnoughFromEnd = x(n - 1) - x(i) >= labelGap;
-        if (!(last || (i % labelEvery === 0 && farEnoughFromEnd))) return null;
+        if (!(end || (i % labelEvery === 0 && farEnoughFromEnd))) return null;
         return (
-          <text key={`t${i}`} x={x(i)} y={H - 12} textAnchor={last ? "end" : i === 0 ? "start" : "middle"} fontSize={axisFont} fill={COLORS.faint}>
+          <text key={`t${i}`} x={x(i)} y={H - 10} textAnchor={end ? "end" : i === 0 ? "start" : "middle"} fontSize={axisFont} fill="#a1a1aa">
             {point.time}
           </text>
         );
       })}
-      <text x={clamp(x(n - 1), padL + 28, W - padR - 8)} y={y(last.percent) - 14} textAnchor={n > 1 ? "end" : "middle"} fontSize={narrow ? 22 : 17} fontWeight={600} fill={lastColor}>
+      <text
+        x={clamp(x(n - 1), padL + 36, W - padR)}
+        y={Math.max(16, y(last.percent) - 12)}
+        textAnchor={n > 1 ? "end" : "middle"}
+        fontSize={narrow ? 18 : 15}
+        fontWeight={600}
+        fill={lastColor}
+      >
         {sign(last.percent)}%
       </text>
     </svg>
@@ -127,129 +114,47 @@ function Sparkline({ points, narrow }: { points: HistoryPoint[]; narrow: boolean
 }
 
 function FrameCard({ frame }: { frame: FrameView }) {
-  const col = colorOf(frame.weighted);
-  const frac = clamp(frame.weighted / frame.maxWeighted, -1, 1);
-  const width = Math.abs(frac) * 50;
+  const gaugeValue = normalizeToGauge(frame.weighted, frame.maxWeighted);
+  const verdict = zoneOf(gaugeValue);
   return (
-    <article className="card" style={{ borderTop: `3px solid ${col}` }}>
-      <div className="card-top">
-        <span className="card-tf">{frame.tf}</span>
-        <span className="card-score num" style={{ color: col }}>
-          {formatPoints(frame.weighted)}
-        </span>
-      </div>
-      <div className="card-formula num">
-        Gốc {formatPoints(frame.base)} × {formatWeight(frame.weight)} = {formatPoints(frame.weighted)} (tối đa ±{formatAbsPoints(frame.maxWeighted)})
-      </div>
-      <div className="card-candle num">
-        Nến đóng {frame.candleClose} · đóng cửa {money(frame.close)}
-      </div>
-      <div className="bar" aria-hidden="true">
-        <i />
-        <b style={{ background: col, width: `${width}%`, left: frac >= 0 ? "50%" : `${50 - width}%` }} />
-      </div>
-      <div className="crit">
-        {frame.criteria.map((row) => (
-          <div key={row.id} style={{ display: "contents" }}>
-            <span className="label">{row.label}</span>
-            <span className="reason" title={row.reason}>
-              {row.reason}
-            </span>
-            <span className="pts num" style={{ color: colorOf(row.score) }}>
-              {formatPoints(row.score)}
-            </span>
-          </div>
-        ))}
-      </div>
-    </article>
-  );
-}
-
-export function Rules() {
-  const [open, setOpen] = useState(false);
-  return (
-    <section className="panel rules">
-      <button type="button" className="rules-toggle" onClick={() => setOpen((value) => !value)} aria-expanded={open}>
-        <span>Quy tắc chấm điểm</span>
-        <span style={{ color: "var(--muted)", fontWeight: 500 }}>{open ? "▲ Thu gọn" : "▼ Xem chi tiết"}</span>
-      </button>
-      {open ? (
-        <div className="rules-body">
-          <p>
-            Chỉ xét 1 cây nến đã đóng gần nhất của từng khung (check lúc 17:03 thì lấy nến 17:00). EMA 21/34/89, MACD 12, 26, 9. Riêng MACD &quot;vừa cắt&quot; so thêm với nến liền trước. Bullish cộng điểm, Bearish trừ điểm cùng độ lớn.
+    <Card>
+      <CardHeader>
+        <div className="min-w-0">
+          <CardTitle className="text-base">{frame.tf}</CardTitle>
+          <p className={cn("mt-1 text-3xl font-semibold tracking-tight tabular-nums", zoneTone(verdict.key))}>{formatPoints(frame.weighted)}</p>
+          <p className="mt-1 text-xs text-muted-foreground tabular-nums">
+            Gốc {formatPoints(frame.base)} × {formatWeight(frame.weight)} = {formatPoints(frame.weighted)} (tối đa ±{formatAbsPoints(frame.maxWeighted)})
           </p>
-          <table>
-            <thead>
-              <tr>
-                <th>Tiêu chí</th>
-                <th>Bullish (+)</th>
-                <th>Bearish (−)</th>
-                <th style={{ textAlign: "right" }}>Điểm</th>
-              </tr>
-            </thead>
-            <tbody>
-              <tr>
-                <td rowSpan={4}>Giá/EMA</td>
-                <td>Nến nằm trọn trên cả 3 EMA, cả giá thấp nhất cũng nằm trên</td>
-                <td>Nến nằm trọn dưới cả 3 EMA, cả giá cao nhất cũng nằm dưới</td>
-                <td className="pts">±30</td>
-              </tr>
-              <tr>
-                <td>Nến cắt lên, chạm EMA nhưng đóng cửa trên cả 3</td>
-                <td>Nến cắt xuống, chạm EMA nhưng đóng cửa dưới cả 3</td>
-                <td className="pts">±20</td>
-              </tr>
-              <tr>
-                <td>Đóng cửa trên 2/3 EMA</td>
-                <td>Đóng cửa dưới 2/3 EMA</td>
-                <td className="pts">±10</td>
-              </tr>
-              <tr>
-                <td colSpan={2}>Lẫn trong các EMA, không thỏa các mức trên</td>
-                <td className="pts">0</td>
-              </tr>
-              <tr>
-                <td>21/34 · 34/89 · 21/89</td>
-                <td>EMA nhỏ nằm trên EMA lớn (mỗi cặp)</td>
-                <td>EMA nhỏ nằm dưới EMA lớn (mỗi cặp); 0 chỉ khi bằng nhau</td>
-                <td className="pts">±10 mỗi cặp</td>
-              </tr>
-              <tr>
-                <td rowSpan={3}>MACD/Signal</td>
-                <td>MACD trên Signal, nến trước cũng đã nằm trên</td>
-                <td>MACD dưới Signal, nến trước cũng đã nằm dưới</td>
-                <td className="pts">±30</td>
-              </tr>
-              <tr>
-                <td>Vừa cắt lên đúng ở nến này</td>
-                <td>Vừa cắt xuống đúng ở nến này</td>
-                <td className="pts">±20</td>
-              </tr>
-              <tr>
-                <td colSpan={2}>MACD bằng Signal</td>
-                <td className="pts">0</td>
-              </tr>
-              <tr>
-                <td>Zero</td>
-                <td>Cả MACD và Signal đều nằm trên 0</td>
-                <td>Cả MACD và Signal đều nằm dưới 0; còn lại 0</td>
-                <td className="pts">±10</td>
-              </tr>
-            </tbody>
-          </table>
-          <p style={{ marginTop: 12 }}>
-            Điểm gốc mỗi khung ±100. Trọng số ưu tiên sóng nhỏ: M5 ×1,5 (±150) · M15 ×1,2 (±120) · H1 ×0,8 (±80). Tổng ±350. Phần trăm = tổng ÷ 350 × 100.
-          </p>
-          <p style={{ margin: 0 }}>
-            Kết luận: ≥ +60% <span style={{ color: COLORS.greenStrong }}>Strong Bullish 🟢🟢</span> · +30…+59% <span style={{ color: COLORS.green }}>Bullish 🟢</span> · −29…+29% <span style={{ color: COLORS.gray }}>Sideway ⚪</span> · −30…−59% <span style={{ color: COLORS.red }}>Bearish 🔴</span> · ≤ −60% <span style={{ color: COLORS.redStrong }}>Strong Bearish 🔴🔴</span>
+          <p className="mt-0.5 text-xs text-muted-foreground tabular-nums">
+            Nến đóng {frame.candleClose} · {money(frame.close)}
           </p>
         </div>
-      ) : null}
-    </section>
+        <div className="flex w-[132px] shrink-0 flex-col items-center">
+          <NeedleGauge size="sm" value={gaugeValue} label={`${frame.tf} ${verdict.label} ${sign(Math.round(gaugeValue))}%`} />
+          <p className="text-center text-[11px] leading-tight font-semibold tracking-tight">{verdict.label}</p>
+        </div>
+      </CardHeader>
+      <CardContent className="flex flex-col gap-1">
+        <Separator />
+        <ul className="mt-1 flex flex-col">
+          {frame.criteria.map((row) => (
+            <li key={row.id} className="flex items-center justify-between gap-3 py-1.5">
+              <div className="min-w-0">
+                <p className="text-xs font-medium">{row.label}</p>
+                <p className="text-xs text-muted-foreground" title={row.reason}>
+                  {row.reason}
+                </p>
+              </div>
+              <ScorePill score={row.score} />
+            </li>
+          ))}
+        </ul>
+      </CardContent>
+    </Card>
   );
 }
 
-export function TrendTop({ data }: { data: DashboardView }) {
+export function TrendHero({ data }: { data: DashboardView }) {
   const verdict = verdictOf(data.percent);
   const totalSign = Math.sign(data.total);
   const agree = data.frames.filter((frame) => Math.sign(frame.weighted) === totalSign && frame.weighted !== 0).map((frame) => frame.tf);
@@ -259,71 +164,179 @@ export function TrendTop({ data }: { data: DashboardView }) {
   const changed = prevVerdict ? verdict.label !== prevVerdict.label : false;
 
   return (
-    <>
-      <div className="verdict" aria-live="polite">
-        <div className="verdict-label" style={{ color: verdict.color, textShadow: `0 0 28px ${verdict.color}55` }}>
-          {verdict.icon} {verdict.label}
+    <Card>
+      <CardHeader>
+        <CardTitle>Xu hướng</CardTitle>
+        <p className="text-xs text-muted-foreground tabular-nums">
+          {data.date} · check {data.checkedAt} ICT
+        </p>
+      </CardHeader>
+      <CardContent>
+        <div className="grid items-center gap-6 lg:grid-cols-[minmax(0,1.05fr)_minmax(0,0.95fr)]">
+          <div className="flex flex-col items-center">
+            <NeedleGauge size="lg" value={data.percent} label={`Đồng hồ xu hướng ${verdict.label} ${sign(data.percent)}%`} />
+            <p className="text-center text-xl font-semibold tracking-tight sm:text-2xl" aria-live="polite">
+              {verdict.label}
+            </p>
+          </div>
+          <div className="flex flex-col gap-4">
+            <div>
+              <p className="text-xs text-muted-foreground">Điểm tổng</p>
+              <div className="mt-1 flex flex-wrap items-end gap-3">
+                <p className="text-5xl font-semibold tracking-tight tabular-nums">{sign(data.percent)}%</p>
+                {diff != null ? (
+                  <Badge variant={diff > 0 ? "positive" : diff < 0 ? "negative" : "neutral"} className="mb-1.5 tabular-nums">
+                    {sign(diff)} điểm
+                  </Badge>
+                ) : null}
+              </div>
+              <p className="mt-2 text-sm text-muted-foreground tabular-nums">
+                {data.frames.map((frame) => `${frame.tf} ${formatPoints(frame.weighted)}`).join(" · ")}
+                {" = "}
+                {formatPoints(data.total)}/{data.maxTotal}
+              </p>
+            </div>
+            <Separator />
+            {data.previous && prevVerdict && diff != null ? (
+              <div className="rounded-lg bg-muted/70 px-3 py-3">
+                <p className="text-xs text-muted-foreground">Lần trước · {data.previous.candleClose} ICT</p>
+                <p className="mt-1 text-sm">
+                  <span className="font-semibold tabular-nums">{sign(data.previous.percent)}%</span>
+                  <span className="text-muted-foreground"> · {prevVerdict.label}</span>
+                </p>
+                <p className="mt-1 text-xs text-muted-foreground">
+                  Thay đổi <span className={cn("font-medium tabular-nums", toneClass(diff))}>{sign(diff)} điểm %</span>
+                  {changed ? ` · đổi sang ${verdict.label}` : ` · giữ ${verdict.label}`}
+                </p>
+              </div>
+            ) : (
+              <p className="text-sm text-muted-foreground">Chưa có lần đọc trước để so sánh</p>
+            )}
+            {agree.length + against.length > 0 ? (
+              <p className="text-xs text-muted-foreground">
+                {agree.length > 0 ? `${agree.join(", ")} cùng chiều kết quả` : ""}
+                {against.length > 0 ? `${agree.length > 0 ? " · " : ""}${against.join(", ")} ngược chiều` : ""}
+              </p>
+            ) : null}
+          </div>
         </div>
-        <div className="verdict-pct num" style={{ color: verdict.color }}>
-          {sign(data.percent)}%
-        </div>
-        <div className="verdict-sum num">
-          {data.frames.map((frame) => `${frame.tf} ${formatPoints(frame.weighted)}`).join("  ·  ")}
-          {"  =  "}
-          {formatPoints(data.total)}/{data.maxTotal}
-        </div>
-      </div>
-      <Gauge pct={data.percent} color={verdict.color} />
-      <div className="meta num">
-        <span>
-          Giá{" "}
-          <b>
-            {data.priceLive ? <i className="live-dot" title="Giá đang chạy" /> : null}
-            {money(data.price)}
-          </b>
-        </span>
-        <span>
-          Nến đóng <b>{data.candleClose} ICT</b> · {data.date} · check {data.checkedAt}
-        </span>
-        {data.previous && prevVerdict && diff != null ? (
-          <span>
-            Lần trước ({data.previous.candleClose}):{" "}
-            <b style={{ color: prevVerdict.color }}>
-              {prevVerdict.icon} {prevVerdict.label} {sign(data.previous.percent)}%
-            </b>
-            {" → thay đổi "}
-            <b style={{ color: colorOf(diff) }}>{sign(diff)} điểm %</b>
-            {changed ? <b style={{ color: verdict.color }}> · đổi sang {verdict.label}</b> : <span> · giữ {verdict.label}</span>}
-          </span>
-        ) : (
-          <span>Chưa có lần đọc trước để so sánh</span>
-        )}
-      </div>
-      {agree.length + against.length > 0 ? (
-        <div className="agree">
-          {agree.length > 0 ? `${agree.join(", ")} cùng chiều kết quả` : ""}
-          {against.length > 0 ? `${agree.length > 0 ? " · " : ""}${against.join(", ")} ngược chiều` : ""}
-        </div>
-      ) : null}
-    </>
+      </CardContent>
+    </Card>
   );
 }
 
-export function TrendBottom({ data, narrow }: { data: DashboardView; narrow: boolean }) {
+export function TrendFrames({ data }: { data: DashboardView }) {
   return (
-    <>
-      <div className="cards">
-        {data.frames.map((frame) => (
-          <FrameCard key={frame.tf} frame={frame} />
-        ))}
-      </div>
-      <section className="panel">
-        <div className="panel-head">
-          <span style={{ fontSize: 13, fontWeight: 600 }}>Lịch sử % xu hướng</span>
-          <span style={{ fontSize: 11.5, color: "var(--faint)" }}>{data.history.length} lần gần nhất</span>
-        </div>
-        <Sparkline points={data.history} narrow={narrow} />
-      </section>
-    </>
+    <div className="grid grid-cols-1 gap-4 lg:grid-cols-3">
+      {data.frames.map((frame) => (
+        <FrameCard key={frame.tf} frame={frame} />
+      ))}
+    </div>
+  );
+}
+
+export function TrendHistory({ data, narrow }: { data: DashboardView; narrow: boolean }) {
+  return (
+    <Card>
+      <CardHeader>
+        <CardTitle>Lịch sử % xu hướng</CardTitle>
+        <p className="text-xs text-muted-foreground">{data.history.length} lần gần nhất</p>
+      </CardHeader>
+      <CardContent>
+        <HistoryChart points={data.history} narrow={narrow} />
+      </CardContent>
+    </Card>
+  );
+}
+
+export function Rules() {
+  return (
+    <Card className="gap-0 py-1">
+      <Accordion>
+        <AccordionItem value="rules" className="border-0">
+          <AccordionTrigger className="px-4 hover:no-underline">Quy tắc chấm điểm</AccordionTrigger>
+          <AccordionContent className="px-4 text-muted-foreground">
+            <p className="mb-3 leading-relaxed">
+              Chỉ xét 1 cây nến đã đóng gần nhất của từng khung (check lúc 17:03 thì lấy nến 17:00). EMA 21/34/89, MACD 12, 26, 9. Riêng MACD &quot;vừa cắt&quot; so thêm với nến liền trước. Bullish cộng điểm, Bearish trừ điểm cùng độ lớn.
+            </p>
+            <div className="overflow-x-auto">
+              <table className="w-full min-w-[640px] border-collapse text-left text-xs">
+                <thead>
+                  <tr className="text-muted-foreground">
+                    <th className="px-2 py-2 font-medium">Tiêu chí</th>
+                    <th className="px-2 py-2 font-medium">Bullish (+)</th>
+                    <th className="px-2 py-2 font-medium">Bearish (−)</th>
+                    <th className="px-2 py-2 text-right font-medium">Điểm</th>
+                  </tr>
+                </thead>
+                <tbody className="text-foreground/90">
+                  <tr className="border-t border-border align-top">
+                    <td className="px-2 py-2" rowSpan={4}>
+                      Giá/EMA
+                    </td>
+                    <td className="px-2 py-2">Nến nằm trọn trên cả 3 EMA, cả giá thấp nhất cũng nằm trên</td>
+                    <td className="px-2 py-2">Nến nằm trọn dưới cả 3 EMA, cả giá cao nhất cũng nằm dưới</td>
+                    <td className="px-2 py-2 text-right tabular-nums">±30</td>
+                  </tr>
+                  <tr className="border-t border-border align-top">
+                    <td className="px-2 py-2">Nến cắt lên, chạm EMA nhưng đóng cửa trên cả 3</td>
+                    <td className="px-2 py-2">Nến cắt xuống, chạm EMA nhưng đóng cửa dưới cả 3</td>
+                    <td className="px-2 py-2 text-right tabular-nums">±20</td>
+                  </tr>
+                  <tr className="border-t border-border align-top">
+                    <td className="px-2 py-2">Đóng cửa trên 2/3 EMA</td>
+                    <td className="px-2 py-2">Đóng cửa dưới 2/3 EMA</td>
+                    <td className="px-2 py-2 text-right tabular-nums">±10</td>
+                  </tr>
+                  <tr className="border-t border-border align-top">
+                    <td className="px-2 py-2" colSpan={2}>
+                      Lẫn trong các EMA, không thỏa các mức trên
+                    </td>
+                    <td className="px-2 py-2 text-right tabular-nums">0</td>
+                  </tr>
+                  <tr className="border-t border-border align-top">
+                    <td className="px-2 py-2">21/34 · 34/89 · 21/89</td>
+                    <td className="px-2 py-2">EMA nhỏ nằm trên EMA lớn (mỗi cặp)</td>
+                    <td className="px-2 py-2">EMA nhỏ nằm dưới EMA lớn (mỗi cặp); 0 chỉ khi bằng nhau</td>
+                    <td className="px-2 py-2 text-right whitespace-nowrap tabular-nums">±10 mỗi cặp</td>
+                  </tr>
+                  <tr className="border-t border-border align-top">
+                    <td className="px-2 py-2" rowSpan={3}>
+                      MACD/Signal
+                    </td>
+                    <td className="px-2 py-2">MACD trên Signal, nến trước cũng đã nằm trên</td>
+                    <td className="px-2 py-2">MACD dưới Signal, nến trước cũng đã nằm dưới</td>
+                    <td className="px-2 py-2 text-right tabular-nums">±30</td>
+                  </tr>
+                  <tr className="border-t border-border align-top">
+                    <td className="px-2 py-2">Vừa cắt lên đúng ở nến này</td>
+                    <td className="px-2 py-2">Vừa cắt xuống đúng ở nến này</td>
+                    <td className="px-2 py-2 text-right tabular-nums">±20</td>
+                  </tr>
+                  <tr className="border-t border-border align-top">
+                    <td className="px-2 py-2" colSpan={2}>
+                      MACD bằng Signal
+                    </td>
+                    <td className="px-2 py-2 text-right tabular-nums">0</td>
+                  </tr>
+                  <tr className="border-t border-border align-top">
+                    <td className="px-2 py-2">Zero</td>
+                    <td className="px-2 py-2">Cả MACD và Signal đều nằm trên 0</td>
+                    <td className="px-2 py-2">Cả MACD và Signal đều nằm dưới 0; còn lại 0</td>
+                    <td className="px-2 py-2 text-right tabular-nums">±10</td>
+                  </tr>
+                </tbody>
+              </table>
+            </div>
+            <p className="mt-3 leading-relaxed">
+              Điểm gốc mỗi khung ±100. Trọng số ưu tiên sóng nhỏ: M5 ×1,5 (±150) · M15 ×1,2 (±120) · H1 ×0,8 (±80). Tổng ±350. Phần trăm = tổng ÷ 350 × 100.
+            </p>
+            <p className="mt-2 leading-relaxed">
+              Kết luận: ≥ +60% <span className="text-emerald-500">Strong Bullish</span> · +30…+59% <span className="text-emerald-400">Bullish</span> · −29…+29% <span className="text-zinc-400">Sideway</span> · −30…−59% <span className="text-rose-400">Bearish</span> · ≤ −60% <span className="text-rose-500">Strong Bearish</span>
+            </p>
+          </AccordionContent>
+        </AccordionItem>
+      </Accordion>
+    </Card>
   );
 }

@@ -41,11 +41,25 @@ function loadTradingView(): Promise<void> {
   return tvPromise;
 }
 
-export function TradingViewChart() {
+export function TradingViewChart({
+  symbol,
+  fallback,
+  note,
+}: {
+  symbol: string;
+  fallback?: string;
+  note?: string;
+}) {
   const [interval, setInterval] = useState<Interval>("5");
+  const [active, setActive] = useState(symbol);
   const [failed, setFailed] = useState(false);
   const reactId = useId().replace(/:/g, "");
-  const containerId = `tv_${reactId}_${interval}`;
+  const containerId = `tv_${reactId}_${active}_${interval}`;
+
+  useEffect(() => {
+    setActive(symbol);
+    setFailed(false);
+  }, [symbol]);
 
   useEffect(() => {
     let cancelled = false;
@@ -58,7 +72,7 @@ export function TradingViewChart() {
         if (node) node.textContent = "";
         new window.TradingView.widget({
           autosize: true,
-          symbol: "OANDA:XAUUSD",
+          symbol: active,
           interval,
           timezone: "Asia/Ho_Chi_Minh",
           theme: "dark",
@@ -80,19 +94,24 @@ export function TradingViewChart() {
         });
       })
       .catch(() => {
-        if (!cancelled) setFailed(true);
+        if (cancelled) return;
+        if (fallback && active !== fallback) {
+          setActive(fallback);
+          return;
+        }
+        setFailed(true);
       });
     return () => {
       cancelled = true;
       const node = document.getElementById(containerId);
       if (node) node.textContent = "";
     };
-  }, [containerId, interval]);
+  }, [active, containerId, fallback, interval]);
 
   return (
     <Card>
       <CardHeader className="items-center">
-        <CardTitle>Biểu đồ OANDA:XAUUSD</CardTitle>
+        <CardTitle>Biểu đồ {active}</CardTitle>
         <div className="inline-flex rounded-lg bg-muted p-0.5" role="group" aria-label="Khung thời gian biểu đồ">
           {INTERVALS.map((item) => (
             <button
@@ -121,12 +140,18 @@ export function TradingViewChart() {
           )}
         </div>
         <p className="mt-2 text-xs text-muted-foreground">
-          <a className="underline underline-offset-3 hover:text-foreground" href="https://www.tradingview.com/chart/?symbol=OANDA%3AXAUUSD" target="_blank" rel="noopener noreferrer">
-            OANDA:XAUUSD trên TradingView
+          <a
+            className="underline underline-offset-3 hover:text-foreground"
+            href={`https://www.tradingview.com/chart/?symbol=${encodeURIComponent(active)}`}
+            target="_blank"
+            rel="noopener noreferrer"
+          >
+            {active} trên TradingView
           </a>
         </p>
         <p className="mt-1 text-xs leading-relaxed text-muted-foreground">
-          EMA 21, EMA 34, EMA 89 và MACD 12, 26, 9. Giờ ICT. Mặc định M5, bấm M15 hoặc H1 để đổi khung. Biểu đồ là giá OANDA; điểm phía trên dùng nguồn đã ghi ở đầu trang.
+          {note ??
+            "EMA 21, EMA 34, EMA 89 và MACD 12, 26, 9. Giờ ICT. Mặc định M5, bấm M15 hoặc H1 để đổi khung."}
         </p>
       </CardContent>
     </Card>

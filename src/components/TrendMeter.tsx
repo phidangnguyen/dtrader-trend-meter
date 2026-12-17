@@ -129,26 +129,61 @@ function FrameCard({ frame }: { frame: FrameView }) {
             Nến đóng {frame.candleClose} · {money(frame.close)}
           </p>
         </div>
-        <div className="flex w-[132px] shrink-0 flex-col items-center">
+        <div className="flex w-[140px] shrink-0 flex-col items-center">
           <NeedleGauge size="sm" value={gaugeValue} label={`${frame.tf} ${verdict.label} ${sign(Math.round(gaugeValue))}%`} />
           <p className="text-center text-[11px] leading-tight font-semibold tracking-tight">{verdict.label}</p>
         </div>
       </CardHeader>
-      <CardContent className="flex flex-col gap-1">
-        <Separator />
-        <ul className="mt-1 flex flex-col">
-          {frame.criteria.map((row) => (
-            <li key={row.id} className="flex items-center justify-between gap-3 py-1.5">
-              <div className="min-w-0">
-                <p className="text-xs font-medium">{row.label}</p>
-                <p className="text-xs text-muted-foreground" title={row.reason}>
-                  {row.reason}
-                </p>
-              </div>
-              <ScorePill score={row.score} />
-            </li>
-          ))}
-        </ul>
+    </Card>
+  );
+}
+
+export function ScoreTable({ data }: { data: DashboardView }) {
+  const ids = data.frames[0]?.criteria.map((row) => row.id) ?? [];
+  return (
+    <Card>
+      <CardHeader>
+        <CardTitle>Tiêu chí</CardTitle>
+        <p className="text-xs text-muted-foreground">Giá/EMA · 21/34 · 34/89 · 21/89 · MACD/Signal · Zero</p>
+      </CardHeader>
+      <CardContent>
+        <div className="overflow-x-auto">
+          <table className="w-full min-w-[280px] border-collapse text-left text-xs">
+            <thead>
+              <tr className="text-muted-foreground">
+                <th className="px-2 py-2 font-medium">Tiêu chí</th>
+                {data.frames.map((frame) => (
+                  <th key={frame.tf} className="px-2 py-2 text-center font-medium">
+                    {frame.tf}
+                  </th>
+                ))}
+              </tr>
+            </thead>
+            <tbody>
+              {ids.map((id) => {
+                const label = data.frames[0]?.criteria.find((row) => row.id === id)?.label ?? id;
+                return (
+                  <tr key={id} className="border-t border-border align-top">
+                    <th className="px-2 py-2 font-medium text-foreground">{label}</th>
+                    {data.frames.map((frame) => {
+                      const row = frame.criteria.find((item) => item.id === id);
+                      return (
+                        <td key={frame.tf} className="px-2 py-2">
+                          <div className="flex flex-col items-center gap-1">
+                            <ScorePill score={row?.score ?? 0} />
+                            <span className="text-center text-[11px] leading-snug text-muted-foreground" title={row?.reason}>
+                              {row?.reason ?? "—"}
+                            </span>
+                          </div>
+                        </td>
+                      );
+                    })}
+                  </tr>
+                );
+              })}
+            </tbody>
+          </table>
+        </div>
       </CardContent>
     </Card>
   );
@@ -166,7 +201,7 @@ export function TrendHero({ data }: { data: DashboardView }) {
   return (
     <Card>
       <CardHeader>
-        <CardTitle>Xu hướng</CardTitle>
+        <CardTitle>{data.symbol}</CardTitle>
         <p className="text-xs text-muted-foreground tabular-nums">
           {data.date} · check {data.checkedAt} ICT
         </p>

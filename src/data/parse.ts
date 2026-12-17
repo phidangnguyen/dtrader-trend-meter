@@ -5,6 +5,18 @@ export interface OkxParseResult {
   formingClose: number | null;
 }
 
+/**
+ * Index candles keep confirm in column 5.
+ * Spot candles are longer: column 5 is volume and confirm is the last field.
+ * Both become `[ts, o, h, l, c, confirm]` for `parseOkxRows`.
+ */
+export function okxScoreRow(row: string[], kind: "index" | "spot"): string[] | null {
+  if (!row || row.length < 5) return null;
+  const confirm = kind === "index" ? row[5] : row[row.length - 1];
+  if (confirm == null || confirm === "") return null;
+  return [row[0], row[1], row[2], row[3], row[4], confirm];
+}
+
 /** OKX index candles: [ts, open, high, low, close, confirm]. confirm 0 is still forming. */
 export function parseOkxRows(rows: string[][], tf: Timeframe, now: number): OkxParseResult {
   let formingOpen = -1;

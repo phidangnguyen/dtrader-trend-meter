@@ -2,25 +2,24 @@
 
 import { useCallback, useEffect, useState } from "react";
 import { Info, RefreshCw } from "lucide-react";
+import { assetById, parseAssetId, type AssetId } from "@/data/assets";
+import type { WatchlistPayload, WatchlistRow } from "@/data/watchlist";
 import type { DashboardView } from "@/engine/reading";
-import { Rules, TrendFrames, TrendHero, TrendHistory } from "@/components/TrendMeter";
+import { Rules, ScoreTable, TrendFrames, TrendHero, TrendHistory } from "@/components/TrendMeter";
 import { TradingViewChart } from "@/components/TradingViewChart";
+import { WatchlistTable } from "@/components/WatchlistTable";
 import { Button } from "@/components/ui/button";
 import { badgeVariants } from "@/components/ui/badge";
 import { Card, CardContent } from "@/components/ui/card";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
 import { cn } from "@/lib/utils";
 
-function money(n: number): string {
-  return n.toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+function money(n: number, digits: number): string {
+  return n.toLocaleString("en-US", { minimumFractionDigits: digits, maximumFractionDigits: digits });
 }
 
 function SourceBadge({ source }: { source: DashboardView["source"] }) {
-  const note =
-    source.warning ??
-    (source.id === "oanda"
-      ? "Điểm dùng giá bid OANDA, cùng nguồn với biểu đồ."
-      : "Nguồn tính điểm đang dùng cho đồng hồ.");
+  const note = source.warning ?? (source.id === "oanda" ? "Điểm dùng giá bid OANDA, cùng nguồn với biểu đồ." : "Nguồn tính điểm đang dùng cho đồng hồ.");
   return (
     <Popover>
       <PopoverTrigger
@@ -38,26 +37,34 @@ function SourceBadge({ source }: { source: DashboardView["source"] }) {
 }
 
 export function DashboardApp() {
-  const [data, setData] = useState<DashboardView | null>(null);
+  const [rows, setRows] = useState<WatchlistRow[] | null>(null);
+  const [asset, setAsset] = useState<AssetId>("xau");
   const [error, setError] = useState<string | null>(null);
   const [loading, setLoading] = useState(true);
   const [narrow, setNarrow] = useState(false);
 
   const load = useCallback(async (fresh: boolean) => {
     try {
-      const response = await fetch(`/api/dashboard${fresh ? "?fresh=1" : ""}`, { cache: "no-store" });
-      const body = (await response.json()) as DashboardView | { ok: false; error: string };
+      const response = await fetch(`/api/watchlist${fresh ? "?fresh=1" : ""}`, { cache: "no-store" });
+      const body = (await response.json()) as WatchlistPayload | { ok: false; error: string };
       if (!body.ok) {
         setError(body.error);
         return;
       }
-      setData(body);
+      setRows(body.rows);
       setError(null);
     } catch {
       setError("Không kết nối được máy chủ.");
     } finally {
       setLoading(false);
     }
+  }, []);
+
+  useEffect(() => {
+    const read = () => setAsset(parseAssetId(new URLSearchParams(window.location.search).get("asset")));
+    read();
+    window.addEventListener("popstate", read);
+    return () => window.removeEventListener("popstate", read);
   }, []);
 
   useEffect(() => {
@@ -98,16 +105,28 @@ export function DashboardApp() {
     return () => query.removeEventListener("change", apply);
   }, []);
 
+  function choose(id: AssetId) {
+    setAsset(id);
+    const url = new URL(window.location.href);
+    url.searchParams.set("asset", id);
+    window.history.pushState(null, "", `${url.pathname}${url.search}${url.hash}`);
+  }
+
+  const selected = assetById(asset) ?? assetById("xau")!;
+  const row = rows?.find((item) => (item.ok ? item.view.asset : item.asset) === selected.id) ?? null;
+  const detail = row?.ok ? row.view : null;
+  const rowError = row && !row.ok ? row.error : null;
+
   return (
     <main className="min-h-svh">
       <div className="mx-auto flex w-full max-w-7xl flex-col gap-4 px-4 py-4 sm:px-6 sm:py-6">
         <header className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
           <div className="flex items-center justify-between gap-3">
             <div className="flex items-center gap-2.5">
-              <div className="grid size-9 place-items-center rounded-xl bg-card text-[11px] font-semibold ring-1 ring-foreground/10">XAU</div>
+              <div className="grid size-9 place-items-center rounded-xl bg-card text-[11px] font-semibold ring-1 ring-foreground/10">{selected.mark}</div>
               <div>
-                <p className="text-sm leading-none font-semibold tracking-tight">XAUUSD</p>
-                <p className="mt-1 text-xs text-muted-foreground">Xu hướng vàng · M5 / M15 / H1</p>
+                <p className="text-sm leading-none font-semibold tracking-tight">{selected.symbol}</p>
+                <p className="mt-1 text-xs text-muted-foreground">{selected.title} · M5 / M15 / H1</p>
               </div>
             </div>
             <Button type="button" variant="outline" size="sm" className="sm:hidden" onClick={() => void load(true)}>
@@ -116,14 +135,14 @@ export function DashboardApp() {
             </Button>
           </div>
           <div className="flex flex-wrap items-center gap-x-3 gap-y-2">
-            {data ? (
+            {detail ? (
               <p className="flex items-center gap-2 text-xl font-semibold tracking-tight tabular-nums">
-                {data.priceLive ? <span className="size-1.5 rounded-full bg-emerald-400" title="Giá đang chạy" /> : null}
-                {money(data.price)}
+                {detail.priceLive ? <span className="size-1.5 rounded-full bg-emerald-400" title="Giá đang chạy" /> : null}
+                {money(detail.price, selected.priceDigits)}
               </p>
             ) : null}
-            {data ? <p className="text-xs text-muted-foreground tabular-nums">Nến đóng {data.candleClose} ICT</p> : null}
-            {data ? <SourceBadge source={data.source} /> : null}
+            {detail ? <p className="text-xs text-muted-foreground tabular-nums">Nến đóng {detail.candleClose} ICT</p> : null}
+            {detail ? <SourceBadge source={detail.source} /> : null}
             <Button type="button" variant="outline" size="sm" className="hidden sm:inline-flex" onClick={() => void load(true)}>
               <RefreshCw />
               Làm mới
@@ -131,11 +150,11 @@ export function DashboardApp() {
           </div>
         </header>
 
-        {data?.lagNote ? <p className="text-xs text-muted-foreground">{data.lagNote}</p> : null}
-        {error && data ? <p className="text-xs text-destructive">{error}</p> : null}
+        {detail?.lagNote ? <p className="text-xs text-muted-foreground">{detail.lagNote}</p> : null}
+        {error && rows ? <p className="text-xs text-destructive">{error}</p> : null}
 
-        {data ? (
-          <TrendHero data={data} />
+        {rows ? (
+          <WatchlistTable rows={rows} selected={selected.id} onSelect={choose} />
         ) : (
           <Card>
             <CardContent className="py-12 text-center">
@@ -145,7 +164,7 @@ export function DashboardApp() {
                   <p className="mx-auto mt-2 max-w-md text-sm text-muted-foreground">{error}</p>
                 </>
               ) : loading ? (
-                <p className="text-sm text-muted-foreground">Đang tải điểm xu hướng XAUUSD…</p>
+                <p className="text-sm text-muted-foreground">Đang tải watchlist…</p>
               ) : (
                 <p className="text-sm text-muted-foreground">Đang chờ dữ liệu.</p>
               )}
@@ -153,9 +172,24 @@ export function DashboardApp() {
           </Card>
         )}
 
-        {data ? <TrendFrames data={data} /> : null}
-        <TradingViewChart />
-        {data ? <TrendHistory data={data} narrow={narrow} /> : null}
+        {rowError ? (
+          <Card>
+            <CardContent className="py-8 text-center">
+              <p className="text-base font-semibold">Chưa chấm được {selected.symbol}</p>
+              <p className="mx-auto mt-2 max-w-md text-sm text-muted-foreground">{rowError}</p>
+            </CardContent>
+          </Card>
+        ) : null}
+
+        {detail ? <TrendHero data={detail} /> : null}
+        {detail ? <TrendFrames data={detail} /> : null}
+        {detail ? <ScoreTable data={detail} /> : null}
+        <TradingViewChart
+          symbol={selected.tvSymbol}
+          fallback={selected.tvFallback}
+          note={`EMA 21, EMA 34, EMA 89 và MACD 12, 26, 9. Giờ ICT. Mặc định M5, bấm M15 hoặc H1 để đổi khung. ${selected.sourceWarning ?? "Biểu đồ và điểm dùng cùng kiểu nến đã đóng."}`}
+        />
+        {detail ? <TrendHistory data={detail} narrow={narrow} /> : null}
         <Rules />
       </div>
     </main>

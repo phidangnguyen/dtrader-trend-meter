@@ -3,8 +3,10 @@ import { verdictOf } from "@/engine/format";
 import {
   GAUGE_ZONES,
   clampGauge,
+  GAUGE_ARC_SWEEP,
   gaugeAngle,
   gaugeArcPath,
+  gaugeBearing,
   gaugePoint,
   gaugeRotation,
   gaugeSegments,
@@ -13,13 +15,22 @@ import {
 } from "./gauge";
 
 describe("gauge angle", () => {
-  it("points left at -100, up at 0, and right at +100", () => {
+  it("maps -100% to 180° left, 0 to straight up, and +100% to full right", () => {
+    expect(gaugeBearing(-100)).toBeCloseTo(180);
+    expect(gaugeBearing(0)).toBeCloseTo(90);
+    expect(gaugeBearing(100)).toBeCloseTo(0);
     expect(gaugeRotation(-100)).toBe(-90);
     expect(gaugeRotation(0)).toBe(0);
     expect(gaugeRotation(100)).toBe(90);
-    expect(gaugeAngle(-100)).toBeCloseTo(Math.PI);
-    expect(gaugeAngle(0)).toBeCloseTo(Math.PI / 2);
-    expect(gaugeAngle(100)).toBeCloseTo(0);
+    const left = gaugePoint(0, 0, 10, -100);
+    const up = gaugePoint(0, 0, 10, 0);
+    const right = gaugePoint(0, 0, 10, 100);
+    expect(left.x).toBeCloseTo(-10);
+    expect(left.y).toBeCloseTo(0);
+    expect(up.x).toBeCloseTo(0);
+    expect(up.y).toBeCloseTo(-10);
+    expect(right.x).toBeCloseTo(10);
+    expect(right.y).toBeCloseTo(0);
   });
 
   it("places the zone boundaries on the arc", () => {
@@ -48,11 +59,20 @@ describe("gauge angle", () => {
     expect(right.y).toBeCloseTo(100);
   });
 
-  it("draws the upper semicircle from left to right", () => {
+  it("draws a circular upper arc, clockwise through the top", () => {
+    expect(GAUGE_ARC_SWEEP).toBe(1);
     const path = gaugeArcPath(-100, 100, 100, 100, 70);
-    expect(path.startsWith("M 30 100 A 70 70 0 0 0 170 100")).toBe(true);
+    expect(path).toBe("M 30 100 A 70 70 0 0 1 170 100");
     const quarter = gaugeArcPath(-100, 0, 100, 100, 70);
+    expect(quarter).toContain("A 70 70 0 0 1 ");
     expect(quarter.endsWith("100 30")).toBe(true);
+    const mid = gaugePoint(100, 100, 70, 0);
+    const left = gaugePoint(100, 100, 70, -100);
+    expect(mid.y).toBeLessThan(left.y);
+    for (const segment of gaugeSegments()) {
+      const segmentPath = gaugeArcPath(segment.from, segment.to, 160, 150, 100);
+      expect(segmentPath).toContain("A 100 100 0 0 1 ");
+    }
   });
 });
 

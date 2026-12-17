@@ -65,7 +65,19 @@ export function gaugePoint(
   };
 }
 
-/** Upper semicircle from `from` to `to` (left to right when from < to). */
+/**
+ * SVG sweep-flag for the upper semicircle.
+ * 1 is clockwise: from the left point, through the top, to the right point.
+ * 0 bulges downward, which clips into flat chords and stubs under the baseline.
+ */
+export const GAUGE_ARC_SWEEP = 1;
+
+/** Standard-position degrees: 180 left, 90 straight up, 0 right. */
+export function gaugeBearing(value: number, min = GAUGE_MIN, max = GAUGE_MAX): number {
+  return (gaugeAngle(value, min, max) * 180) / Math.PI;
+}
+
+/** Upper semicircle from `from` to `to`. rx and ry are equal, so the arc is circular. */
 export function gaugeArcPath(
   from: number,
   to: number,
@@ -79,7 +91,7 @@ export function gaugeArcPath(
   const end = gaugePoint(cx, cy, radius, to, min, max);
   const sweep = Math.abs(gaugeAngle(from, min, max) - gaugeAngle(to, min, max));
   const large = sweep > Math.PI + 1e-6 ? 1 : 0;
-  return `M ${start.x} ${start.y} A ${radius} ${radius} 0 ${large} 0 ${end.x} ${end.y}`;
+  return `M ${start.x} ${start.y} A ${radius} ${radius} 0 ${large} ${GAUGE_ARC_SWEEP} ${end.x} ${end.y}`;
 }
 
 export interface GaugeSegment {

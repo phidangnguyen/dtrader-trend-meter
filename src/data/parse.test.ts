@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { parseOandaCandles, parseOandaTime, parseOkxRows } from "./parse";
+import { okxScoreRow, parseOandaCandles, parseOandaTime, parseOkxRows } from "./parse";
 
 describe("OKX index candles", () => {
   it("drops the forming candle and keeps closed candles in time order", () => {
@@ -26,6 +26,21 @@ describe("OKX index candles", () => {
     const parsed = parseOkxRows([[String(formingOpen), "1", "2", "0.5", "1.5", "1"]], "M5", now);
     expect(parsed.closed).toHaveLength(0);
     expect(parsed.formingClose).toBeCloseTo(1.5);
+  });
+});
+
+describe("OKX spot candles", () => {
+  it("reads confirm from the last column instead of the volume column", () => {
+    const now = Date.parse("2026-12-17T11:16:00Z");
+    const formingOpen = Date.parse("2026-12-17T11:15:00Z");
+    const normalized = okxScoreRow(
+      [String(formingOpen), "45000", "45100", "44900", "45050", "12.5", "500000", "500000", "0"],
+      "spot",
+    );
+    expect(normalized?.[5]).toBe("0");
+    const parsed = parseOkxRows([normalized!], "M5", now);
+    expect(parsed.closed).toHaveLength(0);
+    expect(parsed.formingClose).toBeCloseTo(45050);
   });
 });
 

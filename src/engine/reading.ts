@@ -3,6 +3,7 @@ import { ema, EMA_PERIODS, macd, MACD_PARAMS } from "./indicators";
 import { scoreSnapshots, WEIGHTS } from "./score";
 import { formatIctClock, formatIctDate, formatIctTime } from "./format";
 import type { TimeframeInput } from "./criteria";
+import type { AssetId } from "@/data/assets";
 
 export const HISTORY_LIMIT = 24;
 
@@ -25,8 +26,10 @@ export interface HistoryPoint {
 export interface DashboardView {
   ok: true;
   app: "dtrader-trend-meter";
-  symbol: "XAUUSD";
+  asset: AssetId;
+  symbol: string;
   price: number;
+  change24h: number | null;
   priceLive: boolean;
   date: string;
   candleClose: string;
@@ -102,6 +105,9 @@ export function buildReading(args: {
   price: number;
   priceLive: boolean;
   source: DashboardView["source"];
+  asset?: AssetId;
+  symbol?: string;
+  change24h?: number | null;
 }): DashboardView {
   const closed: Record<Timeframe, Candle[]> = { M5: [], M15: [], H1: [] };
   const indicators = {} as Record<Timeframe, BarIndicators[]>;
@@ -151,8 +157,10 @@ export function buildReading(args: {
   return {
     ok: true,
     app: "dtrader-trend-meter",
-    symbol: "XAUUSD",
+    asset: args.asset ?? "xau",
+    symbol: args.symbol ?? "XAUUSD",
     price,
+    change24h: args.change24h ?? null,
     priceLive: args.priceLive && Number.isFinite(args.price),
     date: formatIctDate(latest.closeTime),
     candleClose: formatIctTime(latest.closeTime),

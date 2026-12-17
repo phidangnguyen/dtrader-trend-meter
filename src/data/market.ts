@@ -1,12 +1,18 @@
 import { TF_MS, type Candle, type Timeframe } from "@/engine/candles";
 import { buildReading, type DashboardView } from "@/engine/reading";
-import { parseOandaCandles, parseOandaTime, parseOkxRows, type OandaBidCandle } from "@/data/parse";
+import { parseOandaCandles, parseOandaTime, parseOkxRows, okxScoreRow, type OandaBidCandle } from "@/data/parse";
+import { change24hPercent, changeFromHourly } from "@/data/quote";
+import {
+  ASSETS,
+  assetById,
+  okxCandleUrl,
+  okxTickerUrl,
+  type AssetDefinition,
+  type AssetId,
+} from "@/data/assets";
+import { settleRows, type WatchlistPayload } from "@/data/watchlist";
 
 const OKX_ORIGIN = "https://www.okx.com";
-const OKX_INDEX = "XAU-USD";
-
-export const OKX_WARNING =
-  "Nguồn tính điểm: chỉ số OKX XAU-USD (miễn phí, không cần API key). Không phải giá OANDA:XAUUSD trên biểu đồ — có thể lệch. Đặt OANDA_API_TOKEN để chấm bằng giá bid OANDA.";
 
 const PAGE_PLAN: Record<Timeframe, { bar: string; pages: number }> = {
   M5: { bar: "5m", pages: 4 },
@@ -27,10 +33,12 @@ interface CacheEntry {
   current: boolean;
 }
 
-let okxCache: CacheEntry | null = null;
-let oandaCache: { token: string; entry: CacheEntry } | null = null;
-let okxInflight: Promise<SeriesPack> | null = null;
-let oandaInflight: Promise<SeriesPack> | null = null;
+const packCache = new Map<string, CacheEntry>();
+const packInflight = new Map<string, Promise<SeriesPack>>();
+
+const MAX_HTTP = 4;
+let httpActive = 0;
+const httpQueue: Array<() => void> = [];
 
 function delay(ms: number): Promise<void> {
   return new Promise((resolve) => setTimeout(resolve, ms));
@@ -41,30 +49,46 @@ function sanitize(error: unknown): string {
   return message.replace(/Bearer\s+\S+/gi, "Bearer [redacted]").slice(0, 180);
 }
 
-async function getJson(url: string, headers: Record<string, string> = {}): Promise<unknown> {
-  let lastError: unknown;
-  for (let attempt = 0; attempt < 3; attempt++) {
-    try {
-      const response = await fetch(url, {
-        headers: { Accept: "application/json", "User-Agent": "dtrader-trend-meter/1.0", ...headers },
-        cache: "no-store",
-        signal: AbortSignal.timeout(12_000),
-      });
-      if (response.status === 429 || response.status >= 500) {
-        lastError = new Error(`HTTP ${response.status}`);
-        await delay(400 * (attempt + 1));
-        continue;
-      }
-      const text = await response.text();
-      if (!response.ok) throw new Error(`HTTP ${response.status}`);
-      return JSON.parse(text) as unknown;
-    } catch (error) {
-      lastError = error;
-      if (attempt === 2) break;
-      await delay(400 * (attempt + 1));
-    }
+async function withHttpSlot<T>(run: () => Promise<T>): Promise<T> {
+  if (httpActive >= MAX_HTTP) {
+    await new Promise<void>((resolve) => httpQueue.push(resolve));
   }
-  throw new Error(sanitize(lastError));
+  httpActive += 1;
+  try {
+    return await run();
+  } finally {
+    httpActive -= 1;
+    const next = httpQueue.shift();
+    if (next) next();
+  }
+}
+
+async function getJson(url: string, headers: Record<string, string> = {}): Promise<unknown> {
+  return withHttpSlot(async () => {
+    let lastError: unknown;
+    for (let attempt = 0; attempt < 3; attempt++) {
+      try {
+        const response = await fetch(url, {
+          headers: { Accept: "application/json", "User-Agent": "dtrader-trend-meter/1.0", ...headers },
+          cache: "no-store",
+          signal: AbortSignal.timeout(12_000),
+        });
+        if (response.status === 429 || response.status >= 500) {
+          lastError = new Error(`HTTP ${response.status}`);
+          await delay(400 * (attempt + 1));
+          continue;
+        }
+        const text = await response.text();
+        if (!response.ok) throw new Error(`HTTP ${response.status}`);
+        return JSON.parse(text) as unknown;
+      } catch (error) {
+        lastError = error;
+        if (attempt === 2) break;
+        await delay(400 * (attempt + 1));
+      }
+    }
+    throw new Error(sanitize(lastError));
+  });
 }
 
 function sameWindow(a: number, b: number): boolean {
@@ -78,30 +102,28 @@ function seriesIsCurrent(series: Candle[], now: number): boolean {
   return expected - (last.openTime + TF_MS.M5) < TF_MS.M5;
 }
 
-function cacheHit(entry: CacheEntry | null, now: number, fresh: boolean): SeriesPack | null {
+function cacheHit(key: string, now: number, fresh: boolean): SeriesPack | null {
+  const entry = packCache.get(key) ?? null;
   if (fresh || !entry) return null;
   const usable = entry.current ? sameWindow(entry.at, now) : now - entry.at < 5_000;
   return usable ? entry.pack : null;
 }
 
-async function fetchOkxBars(bar: string, pages: number): Promise<string[][]> {
+async function fetchOkxBars(asset: AssetDefinition, bar: string, pages: number): Promise<string[][]> {
   const seen = new Set<string>();
   const out: string[][] = [];
   let after: string | undefined;
   for (let page = 0; page < pages; page++) {
-    const url = new URL("/api/v5/market/history-index-candles", OKX_ORIGIN);
-    url.searchParams.set("instId", OKX_INDEX);
-    url.searchParams.set("bar", bar);
-    url.searchParams.set("limit", "100");
-    if (after) url.searchParams.set("after", after);
-    const json = (await getJson(url.toString())) as { code?: string; msg?: string; data?: string[][] };
+    const url = okxCandleUrl(OKX_ORIGIN, asset.feed, bar, after);
+    const json = (await getJson(url)) as { code?: string; msg?: string; data?: string[][] };
     if (json.code !== "0") throw new Error(`OKX ${json.code ?? ""} ${json.msg ?? ""}`.trim());
     const rows = json.data ?? [];
     if (rows.length === 0) break;
     let added = 0;
-    for (const row of rows) {
+    for (const raw of rows) {
+      const row = okxScoreRow(raw, asset.feed.kind);
       const id = row?.[0];
-      if (!id || seen.has(id)) continue;
+      if (!row || !id || seen.has(id)) continue;
       seen.add(id);
       out.push(row);
       added += 1;
@@ -113,11 +135,11 @@ async function fetchOkxBars(bar: string, pages: number): Promise<string[][]> {
   return out;
 }
 
-async function fetchOkxPack(now: number): Promise<SeriesPack> {
+async function fetchOkxPack(asset: AssetDefinition, now: number): Promise<SeriesPack> {
   const entries = await Promise.all(
     (Object.keys(PAGE_PLAN) as Timeframe[]).map(async (tf) => {
       const plan = PAGE_PLAN[tf];
-      const rows = await fetchOkxBars(plan.bar, plan.pages);
+      const rows = await fetchOkxBars(asset, plan.bar, plan.pages);
       return [tf, parseOkxRows(rows, tf, now)] as const;
     }),
   );
@@ -130,13 +152,19 @@ async function fetchOkxPack(now: number): Promise<SeriesPack> {
   return { series, formingClose };
 }
 
-async function fetchOkxPrice(): Promise<number | null> {
-  const url = new URL("/api/v5/market/index-tickers", OKX_ORIGIN);
-  url.searchParams.set("instId", OKX_INDEX);
-  const json = (await getJson(url.toString())) as { code?: string; data?: { idxPx?: string }[] };
-  if (json.code !== "0") return null;
-  const price = Number(json.data?.[0]?.idxPx);
-  return Number.isFinite(price) ? price : null;
+async function fetchOkxQuote(asset: AssetDefinition): Promise<{ price: number | null; open24h: number | null }> {
+  const json = (await getJson(okxTickerUrl(OKX_ORIGIN, asset.feed))) as {
+    code?: string;
+    data?: { idxPx?: string; last?: string; open24h?: string }[];
+  };
+  if (json.code !== "0") return { price: null, open24h: null };
+  const row = json.data?.[0];
+  const price = Number(asset.feed.kind === "index" ? row?.idxPx : row?.last);
+  const open24h = Number(row?.open24h);
+  return {
+    price: Number.isFinite(price) ? price : null,
+    open24h: Number.isFinite(open24h) ? open24h : null,
+  };
 }
 
 function oandaOrigin(): string {
@@ -148,8 +176,8 @@ function oandaOrigin(): string {
   return url.origin;
 }
 
-async function fetchOandaCandles(token: string, granularity: string, count: number): Promise<OandaBidCandle[]> {
-  const url = new URL("/v3/instruments/XAU_USD/candles", oandaOrigin());
+async function fetchOandaCandles(token: string, instrument: string, granularity: string, count: number): Promise<OandaBidCandle[]> {
+  const url = new URL(`/v3/instruments/${instrument}/candles`, oandaOrigin());
   url.searchParams.set("granularity", granularity);
   url.searchParams.set("price", "B");
   url.searchParams.set("count", String(count));
@@ -157,7 +185,9 @@ async function fetchOandaCandles(token: string, granularity: string, count: numb
   return json.candles ?? [];
 }
 
-async function fetchOandaPack(token: string, now: number): Promise<SeriesPack> {
+async function fetchOandaPack(asset: AssetDefinition, token: string, now: number): Promise<SeriesPack> {
+  const instrument = asset.oandaInstrument;
+  if (!instrument) throw new Error(`${asset.symbol} không có nguồn OANDA.`);
   const specs: { tf: Timeframe; granularity: string }[] = [
     { tf: "M5", granularity: "M5" },
     { tf: "M15", granularity: "M15" },
@@ -165,7 +195,7 @@ async function fetchOandaPack(token: string, now: number): Promise<SeriesPack> {
   ];
   const entries = await Promise.all(
     specs.map(async (spec) => {
-      const candles = await fetchOandaCandles(token, spec.granularity, OANDA_COUNT[spec.tf]);
+      const candles = await fetchOandaCandles(token, instrument, spec.granularity, OANDA_COUNT[spec.tf]);
       return [spec.tf, parseOandaCandles(candles, spec.tf, now)] as const;
     }),
   );
@@ -178,57 +208,64 @@ async function fetchOandaPack(token: string, now: number): Promise<SeriesPack> {
   return { series, formingClose };
 }
 
-async function fetchOandaLive(token: string): Promise<number | null> {
-  const candles = await fetchOandaCandles(token, "S5", 2);
+async function fetchOandaLive(token: string, instrument: string): Promise<number | null> {
+  const candles = await fetchOandaCandles(token, instrument, "S5", 2);
   const newest = [...candles].sort((a, b) => parseOandaTime(a.time) - parseOandaTime(b.time)).at(-1);
   const close = newest?.bid ? Number(newest.bid.c) : NaN;
   return Number.isFinite(close) ? close : null;
 }
 
-async function loadOkx(now: number, fresh: boolean): Promise<DashboardView> {
-  const cached = cacheHit(okxCache, now, fresh);
-  const packPromise =
-    cached ??
-    (!fresh && okxInflight
-      ? okxInflight
-      : (okxInflight = fetchOkxPack(now)
-          .then((pack) => {
-            okxCache = { at: Date.now(), pack, current: seriesIsCurrent(pack.series.M5, Date.now()) };
-            return pack;
-          })
-          .finally(() => {
-            okxInflight = null;
-          })));
-  const [pack, tick] = await Promise.all([packPromise, fetchOkxPrice().catch(() => null)]);
-  const price = tick ?? pack.formingClose ?? pack.series.M5.at(-1)?.close;
-  if (price == null || !Number.isFinite(price)) throw new Error("OKX không trả về giá.");
+async function loadPack(key: string, now: number, fresh: boolean, load: () => Promise<SeriesPack>): Promise<SeriesPack> {
+  const cached = cacheHit(key, now, fresh);
+  if (cached) return cached;
+  const pending = !fresh ? packInflight.get(key) : undefined;
+  if (pending) return pending;
+  const promise = load()
+    .then((pack) => {
+      packCache.set(key, { at: Date.now(), pack, current: seriesIsCurrent(pack.series.M5, Date.now()) });
+      return pack;
+    })
+    .finally(() => {
+      if (packInflight.get(key) === promise) packInflight.delete(key);
+    });
+  packInflight.set(key, promise);
+  return promise;
+}
+
+function readView(asset: AssetDefinition, pack: SeriesPack, now: number, price: number, priceLive: boolean, open24h: number | null, source: DashboardView["source"]): DashboardView {
+  const change = change24hPercent(price, open24h) ?? changeFromHourly(pack.series.H1, price, now);
   return buildReading({
     series: pack.series,
     now,
     price,
-    priceLive: tick != null || pack.formingClose != null,
-    source: { id: "okx", label: "OKX XAU-USD", warning: OKX_WARNING },
+    priceLive,
+    change24h: change,
+    asset: asset.id,
+    symbol: asset.symbol,
+    source,
   });
 }
 
-async function loadOanda(token: string, now: number, fresh: boolean): Promise<DashboardView> {
-  const cached = oandaCache?.token === token ? cacheHit(oandaCache.entry, now, fresh) : null;
-  const pack =
-    cached ??
-    (!fresh && oandaCache?.token === token && oandaInflight
-      ? await oandaInflight
-      : await (oandaInflight = fetchOandaPack(token, now)
-          .then((next) => {
-            oandaCache = { token, entry: { at: Date.now(), pack: next, current: seriesIsCurrent(next.series.M5, Date.now()) } };
-            return next;
-          })
-          .finally(() => {
-            oandaInflight = null;
-          })));
+async function loadOkx(asset: AssetDefinition, now: number, fresh: boolean): Promise<DashboardView> {
+  const pack = await loadPack(`${asset.id}:okx`, now, fresh, () => fetchOkxPack(asset, now));
+  const quote = await fetchOkxQuote(asset).catch(() => ({ price: null, open24h: null }));
+  const price = quote.price ?? pack.formingClose ?? pack.series.M5.at(-1)?.close;
+  if (price == null || !Number.isFinite(price)) throw new Error(`OKX không trả về giá ${asset.symbol}.`);
+  return readView(asset, pack, now, price, quote.price != null || pack.formingClose != null, quote.open24h, {
+    id: "okx",
+    label: asset.sourceLabel,
+    warning: asset.sourceWarning,
+  });
+}
+
+async function loadOanda(asset: AssetDefinition, token: string, now: number, fresh: boolean): Promise<DashboardView> {
+  const instrument = asset.oandaInstrument;
+  if (!instrument) throw new Error(`${asset.symbol} không có nguồn OANDA.`);
+  const pack = await loadPack(`${asset.id}:oanda`, now, fresh, () => fetchOandaPack(asset, token, now));
   let price = pack.formingClose;
   let priceLive = price != null;
   try {
-    const live = await fetchOandaLive(token);
+    const live = await fetchOandaLive(token, instrument);
     if (live != null) {
       price = live;
       priceLive = true;
@@ -238,28 +275,33 @@ async function loadOanda(token: string, now: number, fresh: boolean): Promise<Da
   }
   const fallback = pack.series.M5.at(-1)?.close;
   if ((price == null || !Number.isFinite(price)) && fallback == null) throw new Error("OANDA không trả về giá.");
-  return buildReading({
-    series: pack.series,
-    now,
-    price: price ?? fallback ?? 0,
-    priceLive,
-    source: { id: "oanda", label: "OANDA bid", warning: null },
+  return readView(asset, pack, now, price ?? fallback ?? 0, priceLive, null, {
+    id: "oanda",
+    label: "OANDA bid",
+    warning: null,
   });
 }
 
-export async function getDashboard(options?: { fresh?: boolean; now?: number }): Promise<DashboardView> {
+function requireAsset(id: AssetId): AssetDefinition {
+  const asset = assetById(id);
+  if (!asset) throw new Error(`Không có tài sản ${id}.`);
+  return asset;
+}
+
+export async function getAssetDashboard(id: AssetId, options?: { fresh?: boolean; now?: number }): Promise<DashboardView> {
+  const asset = requireAsset(id);
   const now = options?.now ?? Date.now();
   const fresh = options?.fresh ?? false;
-  const token = process.env.OANDA_API_TOKEN?.trim();
+  const token = asset.oandaInstrument ? process.env.OANDA_API_TOKEN?.trim() : "";
   if (token) {
     try {
-      return await loadOanda(token, now, fresh);
+      return await loadOanda(asset, token, now, fresh);
     } catch (oandaError) {
       try {
-        const view = await loadOkx(now, fresh);
+        const view = await loadOkx(asset, now, fresh);
         view.source = {
           ...view.source,
-          warning: `OANDA không dùng được (${sanitize(oandaError)}). ${OKX_WARNING}`,
+          warning: `OANDA không dùng được (${sanitize(oandaError)}). ${asset.sourceWarning ?? ""}`.trim(),
         };
         return view;
       } catch (okxError) {
@@ -268,10 +310,22 @@ export async function getDashboard(options?: { fresh?: boolean; now?: number }):
     }
   }
   try {
-    return await loadOkx(now, fresh);
+    return await loadOkx(asset, now, fresh);
   } catch (error) {
-    throw new Error(
-      `Không lấy được dữ liệu XAUUSD từ OKX. Đặt OANDA_API_TOKEN nếu bạn có tài khoản OANDA demo. Chi tiết: ${sanitize(error)}`,
-    );
+    if (asset.id === "xau") {
+      throw new Error(
+        `Không lấy được dữ liệu XAUUSD từ OKX. Đặt OANDA_API_TOKEN nếu bạn có tài khoản OANDA demo. Chi tiết: ${sanitize(error)}`,
+      );
+    }
+    throw new Error(`Không lấy được ${asset.symbol} từ OKX ${asset.feed.instId}. Chi tiết: ${sanitize(error)}`);
   }
+}
+
+export async function getDashboard(options?: { fresh?: boolean; now?: number; asset?: AssetId }): Promise<DashboardView> {
+  return getAssetDashboard(options?.asset ?? "xau", options);
+}
+
+export async function getWatchlist(options?: { fresh?: boolean; now?: number }): Promise<WatchlistPayload> {
+  const rows = await settleRows(ASSETS, (asset) => getAssetDashboard(asset.id, options));
+  return { ok: true, rows };
 }

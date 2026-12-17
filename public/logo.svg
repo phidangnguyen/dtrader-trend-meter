@@ -1,0 +1,23 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 198 72" fill="none" role="img" aria-label="dtrader">
+  <g transform="translate(4 4) scale(0.64)">
+    <path
+      d="M 48 50 C 60 60 78 52 74 36 C 70 16 58 10 42 12 L 18 12 L 18 84 L 32 68 L 44 80 L 56 66 L 92 42"
+      stroke="#22e06b"
+      stroke-width="8"
+      stroke-linecap="round"
+      stroke-linejoin="round"
+    />
+    <circle cx="92" cy="42" r="4.8" fill="#22e06b" />
+  </g>
+  <text
+    x="80"
+    y="40"
+    fill="#f4f4f5"
+    font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace"
+    font-size="26"
+    letter-spacing="-0.03em"
+  >
+    dtrader
+  </text>
+  <rect x="188" y="16" width="3" height="24" rx="0.5" fill="#22e06b" />
+</svg>

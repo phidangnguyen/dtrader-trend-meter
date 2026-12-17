@@ -8,6 +8,7 @@ import type { DashboardView } from "@/engine/reading";
 import { Rules, ScoreTable, TrendFrames, TrendHero, TrendHistory } from "@/components/TrendMeter";
 import { TradingViewChart } from "@/components/TradingViewChart";
 import { WatchlistTable } from "@/components/WatchlistTable";
+import { Logo } from "@/components/Logo";
 import { Button } from "@/components/ui/button";
 import { badgeVariants } from "@/components/ui/badge";
 import { Card, CardContent } from "@/components/ui/card";
@@ -122,13 +123,7 @@ export function DashboardApp() {
       <div className="mx-auto flex w-full max-w-7xl flex-col gap-4 px-4 py-4 sm:px-6 sm:py-6">
         <header className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
           <div className="flex items-center justify-between gap-3">
-            <div className="flex items-center gap-2.5">
-              <div className="grid size-9 place-items-center rounded-xl bg-card text-[11px] font-semibold ring-1 ring-foreground/10">{selected.mark}</div>
-              <div>
-                <p className="text-sm leading-none font-semibold tracking-tight">{selected.symbol}</p>
-                <p className="mt-1 text-xs text-muted-foreground">{selected.title} · M5 / M15 / H1</p>
-              </div>
-            </div>
+            <Logo size={32} subtitle="Trend Meter" />
             <Button type="button" variant="outline" size="sm" className="sm:hidden" onClick={() => void load(true)}>
               <RefreshCw />
               Làm mới
